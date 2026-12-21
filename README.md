@@ -1,3 +1,26 @@
+# Dragon Codex Boot · Windows 实时背景版
+
+这个 Fork 默认在屏幕中央播放 1280 × 720 的动画。动画中的面板会显示本机 Codex 窗口内容，播放结束后，Codex 在相同位置和尺寸接续显示。默认关闭全盘扫描和自动替换快捷方式。
+
+## 安装 Windows 优化版
+
+需要 Windows x64、.NET Framework 4.8、已安装的 Codex 桌面端和 Python 3.11。下载本 Fork 的 main 分支 ZIP 并解压，在包含 README.md 的目录中打开 PowerShell，依次运行以下命令。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install numpy opencv-python
+.\.venv\Scripts\python.exe .\scripts\prepare-live.py
+```
+
+确认命令执行成功后，双击 `build/DragonCodexBoot/DragonCodexBoot.exe`。可为该文件创建桌面快捷方式，请保留整个输出目录。重新安装时建议解压到新目录，构建脚本会保留已有的 launcher.json。
+
+Python 仅在安装时使用。脚本从仓库自带的动画生成 116 张透明前景图和坐标文件。实时背景可能显示当前对话，演示前请检查窗口内容。要关闭实时背景，在输出目录的 launcher.json 中将 `LiveChatBackground` 改为 `false`。更换视频时也请关闭此选项，前景和坐标仅匹配原版动画。
+
+以下为上游说明。上游发布包不包含此 Fork 的 Windows 优化。
+
+---
+
 # Dragon Codex Boot
 
 为 Codex 桌面客户端播放自定义启动动画，并把动画结尾自然交接到真实、可操作的软件窗口。仓库包含 Windows 和 macOS 实现。

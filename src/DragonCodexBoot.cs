@@ -13,6 +13,8 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Media.Media3D;
 using System.Windows.Threading;
 
 [assembly: AssemblyTitle("Dragon Codex Boot")]
@@ -39,6 +41,8 @@ namespace DragonCodexBoot {
   public int PlayerWidth { get; set; }
   public int PlayerHeight { get; set; }
   public bool MatchClientToPlayer { get; set; }
+  public bool RevealAfterPlayback { get; set; }
+  public bool LiveChatBackground { get; set; }
   public List<ScreenFrame> ScreenFrames { get; set; }
  }
  public sealed class ScreenFrame {
@@ -169,10 +173,293 @@ namespace DragonCodexBoot {
     int cloaked;
     if(DwmGetWindowAttribute(h,14,out cloaked,4)==0&&cloaked!=0)return true;
     Bounds b=ClientBounds(h);
-    if(b.Width<450||b.Height<280)return true;
+    if(!(cfg.RevealAfterPlayback&&IsIconic(h))&&(b.Width<450||b.Height<280))return true;
     found=h;return false; // Frontmost eligible main window; no title or screenshot is recorded.
    },IntPtr.Zero);
    return found;
+  }
+ }
+ // Keep one validated client handle even after it disappears from EnumWindows' visible set.
+ internal sealed class PlaybackGate : IDisposable {
+  private delegate void EventProc(IntPtr hook,uint evt,IntPtr hwnd,int obj,int child,uint tid,uint time);
+  [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint min,uint max,IntPtr module,EventProc callback,uint pid,uint tid,uint flags);
+  [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
+  [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr h,int how);
+  [DllImport("dwmapi.dll",EntryPoint="DwmGetWindowAttribute")] private static extern int Frame(IntPtr h,int attr,out Bounds b,int size);
+  private readonly Config cfg;
+  private readonly Action<string> log;
+  private readonly EventProc callback;
+  private IntPtr hook,window;
+  private uint pid;
+  private bool finished,busy;
+  private bool staged;
+  private readonly Bounds area;
+  public PlaybackGate(Config c,Bounds area,Action<string> log) {
+   cfg=c;this.area=area;this.log=log;
+   callback=OnShow;
+   // EVENT_OBJECT_SHOW, out of process, skip this launcher. Also poll in case a show is missed.
+   hook=SetWinEventHook(0x8002,0x8002,IntPtr.Zero,callback,0,0,2);
+   if(hook==IntPtr.Zero)log("using-polling");
+  }
+  private static bool SameWindow(IntPtr h,uint owner) {
+   uint actual;
+   return owner!=0 && Native.GetWindowThreadProcessId(h,out actual)!=0 && actual==owner;
+  }
+  private static bool Matches(uint id,Config c) {
+   try {
+    using(Process p=Process.GetProcessById((int)id)) {
+     return c.ProcessNames.Contains(p.ProcessName,StringComparer.OrdinalIgnoreCase)
+      &&p.MainModule.FileName.IndexOf(c.ProcessPathContains,StringComparison.OrdinalIgnoreCase)>=0;
+    }
+   } catch {return false;}
+  }
+  private void OnShow(IntPtr ignored,uint evt,IntPtr h,int obj,int child,uint tid,uint time) {
+   if(finished||busy||h==IntPtr.Zero||obj!=0||child!=0)return;
+   try {
+    if(SameWindow(window,pid)) { if(h==window)KeepHidden();return; }
+    uint id;
+    if(Native.GetWindowThreadProcessId(h,out id)==0||!Matches(id,cfg))return;
+    if(Native.GetWindow(h,4)!=IntPtr.Zero||(Native.GetWindowLong(h,-20)&0x80)!=0)return;
+    Bounds b=Native.ClientBounds(h);
+    int cloaked;
+    if(Native.DwmGetWindowAttribute(h,14,out cloaked,4)==0&&cloaked!=0)return;
+    if(Native.IsWindowVisible(h)&&b.Width>=450&&b.Height>=280)Capture(h);
+   } catch(Exception ex) {log("show-event: "+ex.Message);}
+  }
+  private void KeepHidden() {
+   if(!finished&&!staged&&SameWindow(window,pid)&&Native.IsWindowVisible(window)) {
+    ShowWindowAsync(window,0);
+   }
+  }
+  public void Capture(IntPtr h) {
+   if(finished||busy||h==IntPtr.Zero||SameWindow(window,pid))return;
+   uint id;
+   if(Native.GetWindowThreadProcessId(h,out id)==0||!Matches(id,cfg))return;
+   busy=true;
+   try {
+    window=h;pid=id;staged=false;
+    if(cfg.LiveChatBackground&&cfg.MatchClientToPlayer&&Native.Responsive(h)) {
+     staged=true;
+     Native.AlignClient(window,area);
+     if(Native.IsWindowVisible(window)&&Native.ClientBounds(window).Equals(area)) {
+      log("client-covered-by-player");return;
+     }
+     staged=false;
+    }
+    KeepHidden();
+    // A separate, short-lived owner monitor also recovers from a forced launcher exit.
+    string args="--window-guard "+Process.GetCurrentProcess().Id+" "+h.ToInt64()+" "+id;
+    using(Process guard=Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location,args) {
+     UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden
+    })) {
+     if(guard==null)return;
+    }
+    log("client-hide-requested");
+   } catch(Exception e) {
+    log("guard-start-failed: "+e.Message);
+   } finally {busy=false;}
+  }
+  public static int Guard(string[] args,Config cfg) {
+   if(args.Length!=4)return 1;
+   IntPtr h=new IntPtr(long.Parse(args[2]));uint id=uint.Parse(args[3]);
+   try {
+    using(Process parent=Process.GetProcessById(int.Parse(args[1]))) {
+     if(!String.Equals(parent.MainModule.FileName,Assembly.GetExecutingAssembly().Location,StringComparison.OrdinalIgnoreCase))return 1;
+     parent.WaitForExit((int)Math.Min(3600000,(cfg.MaxWaitSeconds+30)*1000));
+    }
+   } catch(ArgumentException) {} catch(InvalidOperationException) {}
+   if(SameWindow(h,id)&&Matches(id,cfg)&&!Native.IsWindowVisible(h))ShowWindowAsync(h,9);
+   return 0;
+  }
+  public bool Poll(bool hide=true) {
+   if(!SameWindow(window,pid))Capture(Native.FindApp(cfg));
+   if(hide)KeepHidden();
+   return SameWindow(window,pid)&&Native.Responsive(window);
+  }
+  public IntPtr Stage(IntPtr player) {
+   if(finished||!SameWindow(window,pid)||!Native.IsWindowVisible(player)||!Native.ClientBounds(player).Equals(area))return IntPtr.Zero;
+   if(!staged||!Native.IsWindowVisible(window)||!Native.ClientBounds(window).Equals(area)) {
+    // Windows cannot render a hidden Chromium surface. Stage only behind the opaque topmost player.
+    staged=true;
+    if(Native.IsZoomed(window)||Native.IsIconic(window))Native.ShowWindow(window,4);
+    Native.AlignClient(window,area);
+    if(!Native.IsWindowVisible(window))Native.ShowWindow(window,9);
+    if(!Native.ClientBounds(window).Equals(area))Native.AlignClient(window,area);
+    if(!Native.ClientBounds(window).Equals(area)) {
+     staged=false;KeepHidden();log("stage-outside-player");return IntPtr.Zero;
+    }
+    Native.SetForegroundWindow(player);
+    log("client-behind-player "+Describe(Native.ClientBounds(window)));
+   }
+   return window;
+  }
+  private static string Describe(Bounds r) {return r.Width+"x"+r.Height+" at "+r.Left+","+r.Top;}
+  // The compositor's visible frame excludes Windows' invisible resize margins.
+  private void AlignFrame() {
+   Bounds outer,frame;
+   for(int i=0;i<3;i++) {
+    if(!Native.GetWindowRect(window,out outer)||Frame(window,9,out frame,16)!=0||frame.Width<=0||frame.Height<=0) {
+     Native.AlignClient(window,area);break;
+    }
+    if(frame.Equals(area))break;
+    Bounds r=Geometry.WindowForClient(outer,frame,area);
+    Native.SetWindowPos(window,IntPtr.Zero,r.Left,r.Top,r.Width,r.Height,0x4|0x10|0x200);
+   }
+   Frame(window,9,out frame,16);
+   log("final-frame="+Describe(frame)+" client="+Describe(Native.ClientBounds(window)));
+  }
+  public void Dispose() {
+   if(finished)return;
+   finished=true;
+   if(hook!=IntPtr.Zero)UnhookWinEvent(hook);
+   if(!SameWindow(window,pid))return;
+   if(!Native.Responsive(window)) {ShowWindowAsync(window,9);return;}
+   if(cfg.MatchClientToPlayer&&!Native.IsIconic(window)&&!Native.IsZoomed(window))Native.AlignClient(window,area);
+   Native.ShowWindow(window,9);
+   if(cfg.MatchClientToPlayer)AlignFrame();
+   Native.SetForegroundWindow(window);
+   log("client-revealed");
+  }
+ }
+ // The artwork contains only the foreground and the environment. No client pixels go to disk.
+ internal sealed class LivePanel : IDisposable {
+  [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h,IntPtr dc,uint flags);
+  const int First=208,End=324;
+  readonly string folder;
+  readonly Action<string> log;
+  readonly Grid layer=new Grid();
+  readonly Image art=new Image {Stretch=Stretch.Fill};
+  readonly Image flat=new Image {Stretch=Stretch.Fill};
+  readonly Viewport3D view=new Viewport3D();
+  readonly ImageBrush texture=new ImageBrush {Stretch=Stretch.Fill};
+  readonly MeshGeometry3D surface=new MeshGeometry3D();
+  readonly int[][] corners;
+  readonly object sync=new object();
+  readonly Dictionary<int,BitmapSource> cache=new Dictionary<int,BitmapSource>();
+  volatile int needed=First;
+  volatile bool closed;
+  bool capturing;
+  double next;
+  int last=-1,drawn,updates;
+  public bool HasClient {get{return flat.Source!=null;}}
+  IntPtr current;
+  public LivePanel(Grid parent,string root,Action<string> logger) {
+   folder=Path.Combine(root,"media","portal");log=logger;
+   layer.Background=new LinearGradientBrush(Color.FromRgb(241,241,253),Color.FromRgb(208,217,239),55);
+   layer.Visibility=Visibility.Hidden;layer.IsHitTestVisible=false;layer.ClipToBounds=true;
+   layer.Children.Add(view);layer.Children.Add(flat);layer.Children.Add(art);
+   parent.Children.Add(layer);
+   view.Camera=new OrthographicCamera(new Point3D(640,360,10),new Vector3D(0,0,-1),new Vector3D(0,1,0),1280);
+   RenderOptions.SetBitmapScalingMode(flat,BitmapScalingMode.HighQuality);
+   for(int y=0;y<=10;y++)for(int x=0;x<=16;x++) {
+    int n=y*17+x;surface.TextureCoordinates.Add(new Point(x/16.0,y/10.0));
+    if(x==16||y==10)continue;
+    foreach(int j in new int[]{n,n+17,n+1,n+1,n+17,n+18})surface.TriangleIndices.Add(j);
+   }
+   view.Children.Add(new ModelVisual3D {Content=new AmbientLight(Colors.White)});
+   view.Children.Add(new ModelVisual3D {Content=new GeometryModel3D(surface,new DiffuseMaterial(texture))});
+   try {
+    corners=File.ReadAllLines(Path.Combine(folder,"corners.txt")).Select(s=>s.Split(' ').Select(int.Parse).ToArray()).ToArray();
+    if(corners.Length<End-First||corners.Any(row=>row.Length!=8))throw new InvalidDataException();
+    new Thread(Decode){IsBackground=true,Name="Foreground frames"}.Start();
+   } catch(Exception ex) {log("artwork-unavailable "+ex.GetType().Name);}
+  }
+  void Decode() {
+   try {
+    for(int i=First;i<End&&!closed;i++) {
+     while(i>needed+14&&!closed)Thread.Sleep(12);
+     if(closed)return;
+     if(i<needed-1)continue;
+     BitmapImage b=new BitmapImage();
+     using(var stream=File.OpenRead(Path.Combine(folder,i+".png"))) {
+      b.BeginInit();b.CacheOption=BitmapCacheOption.OnLoad;b.StreamSource=stream;b.EndInit();b.Freeze();
+     }
+     lock(sync)cache[i]=b;
+    }
+   } catch(Exception ex) {log("decode-unavailable "+ex.GetType().Name);}
+  }
+  static BitmapSource ReadClient(IntPtr h,uint pid) {
+   uint active;
+   if(Native.GetWindowThreadProcessId(h,out active)==0||active!=pid||!Native.IsWindowVisible(h))return null;
+   Bounds b=Native.ClientBounds(h);
+   if(b.Width<400||b.Height<200||b.Width>4096||b.Height>2400)return null;
+   var format=System.Drawing.Imaging.PixelFormat.Format32bppRgb;
+   using(var bmp=new System.Drawing.Bitmap(b.Width,b.Height,format)) {
+    using(var g=System.Drawing.Graphics.FromImage(bmp)) {
+     IntPtr dc=g.GetHdc();
+     try { if(!PrintWindow(h,dc,3))return null; }
+     finally {g.ReleaseHdc(dc);}
+    }
+    int min=255,max=0,edges=0;
+    for(int y=22;y<b.Height-18;y+=11)for(int x=20;x<b.Width-18;x+=11) {
+     int value=bmp.GetPixel(x,y).G;min=Math.Min(min,value);max=Math.Max(max,value);
+     if(Math.Abs(value-bmp.GetPixel(x+7,y).G)>20)edges++;
+    }
+    if(max-min<25||edges<12||!Native.IsWindowVisible(h)||Native.GetWindowThreadProcessId(h,out active)==0||active!=pid)return null;
+    var data=bmp.LockBits(new System.Drawing.Rectangle(0,0,b.Width,b.Height),System.Drawing.Imaging.ImageLockMode.ReadOnly,format);
+    try {
+     var frame=BitmapSource.Create(b.Width,b.Height,96,96,PixelFormats.Bgr32,null,data.Scan0,data.Stride*b.Height,data.Stride);
+     frame.Freeze();return frame;
+    } finally {bmp.UnlockBits(data);}
+   }
+  }
+  public void Update(IntPtr h,double now) {
+   if(current!=h){current=h;texture.ImageSource=flat.Source=null;}
+   if(capturing||h==IntPtr.Zero||now<next||closed)return;
+   uint owner;
+   if(Native.GetWindowThreadProcessId(h,out owner)==0)return;
+   next=now+.125;capturing=true;
+   ThreadPool.QueueUserWorkItem(delegate {
+    BitmapSource frame=null;
+    try {frame=ReadClient(h,owner);} catch(Exception) {}
+    if(closed)return;
+    layer.Dispatcher.BeginInvoke(new Action(delegate {
+     capturing=false;
+     if(closed||frame==null||h!=current)return;
+     texture.ImageSource=flat.Source=frame;
+     if(++updates==1)log("live-client-ready "+frame.PixelWidth+"x"+frame.PixelHeight);
+    }));
+   });
+  }
+  void Map(int[] q) {
+   var points=new Point3DCollection(187);
+   for(int y=0;y<=10;y++)for(int x=0;x<=16;x++) {
+    double u=x/16.0,v=y/10.0;
+    double a=(1-u)*(1-v),b=u*(1-v),c=u*v,d=(1-u)*v;
+    double px=q[0]*a+q[2]*b+q[4]*c+q[6]*d,py=q[1]*a+q[3]*b+q[5]*c+q[7]*d;
+    points.Add(new Point3D(px+(u-.5)*5,720-py-(v-.5)*5,0));
+   }
+   surface.Positions=points;
+  }
+  public void Present(double seconds) {
+   // Cover the baked-in example before the first text enters. Never expose it on decode failure.
+   int i=(int)Math.Floor(seconds*24+.45);
+   if(i<First-1||closed)return;
+   layer.Visibility=Visibility.Visible;
+   if(i>=End) {
+    view.Visibility=Visibility.Hidden;flat.Visibility=Visibility.Visible;art.Source=null;last=End;needed=End;
+    return;
+   }
+   i=Math.Max(i,First);needed=i;
+   if(i==last)return;
+   BitmapSource match=null;
+   lock(sync) {
+    foreach(int key in cache.Keys.Where(k=>k<i-3).ToArray())cache.Remove(key);
+    while(i>last&&i>=First&&!cache.TryGetValue(i,out match))i--;
+   }
+   if(match==null) {
+    if(last<0){view.Visibility=Visibility.Hidden;flat.Visibility=Visibility.Hidden;}
+    return;
+   }
+   if(last<0)log("foreground-start "+i);
+   last=i;drawn++;
+   view.Visibility=Visibility.Visible;flat.Visibility=Visibility.Hidden;
+   Map(corners[i-First]);art.Source=match;
+  }
+  public void Dispose() {
+   closed=true;texture.ImageSource=flat.Source=art.Source=null;
+   lock(sync)cache.Clear();
+   log("foreground-frames="+drawn+" client-updates="+updates);
   }
  }
  public sealed class BootWindow:Window {
@@ -187,6 +474,10 @@ namespace DragonCodexBoot {
   private double stableSince,lastProbe=-1;
   private bool ready,opened,holding,closing,startedFade,thumbnailFailed;
   private double endedAt=-1;
+  private PlaybackGate gate;
+  private LivePanel panel;
+  private double waitUntil;
+  private bool waitingForClient;
   public BootWindow(Config c,string baseDir) {
    cfg=c;root=baseDir;Title=String.IsNullOrWhiteSpace(c.DisplayName)?"Dragon Codex Boot":c.DisplayName;
    WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;ShowInTaskbar=false;
@@ -201,6 +492,7 @@ namespace DragonCodexBoot {
    media=new MediaElement { LoadedBehavior=MediaState.Manual,UnloadedBehavior=MediaState.Manual,
     Stretch=Stretch.Uniform,ScrubbingEnabled=true,Volume=Geometry.Clamp(cfg.Volume) };
    grid.Children.Add(media);
+   if(cfg.LiveChatBackground&&cfg.RevealAfterPlayback&&cfg.MatchClientToPlayer)panel=new LivePanel(grid,root,Log);
    status=new TextBlock { HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Bottom,
     Margin=new Thickness(20,20,20,38),FontSize=16,Foreground=new SolidColorBrush(Color.FromRgb(115,91,144)),
     Visibility=Visibility.Collapsed };
@@ -219,6 +511,10 @@ namespace DragonCodexBoot {
    };
    Loaded+=delegate {
     wall.Start();
+    if(cfg.RevealAfterPlayback) {
+     gate=new PlaybackGate(cfg,initialBounds,Log);
+     gate.Capture(target);
+    }
     if(target==IntPtr.Zero)LaunchApp();
     media.Source=new Uri(Path.GetFullPath(Path.Combine(root,cfg.Video)));
     media.Play();timer.Start();Log("started fixed-player="+initialBounds.Width+"x"+initialBounds.Height
@@ -233,10 +529,10 @@ namespace DragonCodexBoot {
     Log("media-failed: "+e.ErrorException.Message);status.Text="视频无法播放，正在转入Codex";status.Visibility=Visibility.Visible;
     HandOff();
    };
-   media.MediaEnded+=delegate { endedAt=wall.Elapsed.TotalSeconds;HandOff(); };
+   media.MediaEnded+=delegate { endedAt=wall.Elapsed.TotalSeconds;Log("media-ended");HandOff(); };
    timer=new DispatcherTimer(DispatcherPriority.Render);timer.Interval=TimeSpan.FromMilliseconds(16);
    timer.Tick+=Tick;
-   Closed+=delegate { timer.Stop();media.Stop();DropThumbnail(); };
+   Closed+=delegate { timer.Stop();if(panel!=null)panel.Dispose();if(gate!=null)gate.Dispose();media.Stop();DropThumbnail(); };
   }
   private IntPtr FixedBoundsHook(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam,ref bool handled) {
    if(message==0x0046&&!closing&&lParam!=IntPtr.Zero) {
@@ -282,6 +578,27 @@ namespace DragonCodexBoot {
   }
   private void Tick(object sender,EventArgs e) {
    if(closing)return;
+   if(gate!=null) {
+    double now=wall.Elapsed.TotalSeconds;
+    double movie=opened?media.Position.TotalSeconds:0;
+    if(now-lastProbe>=.15) {
+     lastProbe=now;
+     ready=gate.Poll();
+     if(waitingForClient&&ready){HandOff();return;}
+    }
+    if(panel!=null&&opened&&!waitingForClient) {
+     if(movie>=5.5&&ready)panel.Update(gate.Stage(host),now);
+     if(movie>=8.32&&!panel.HasClient&&waitUntil==0) {
+      waitUntil=now+3;holding=true;media.Pause();Log("waiting-for-live-client");
+     }
+     if(holding&&(panel.HasClient||now>=waitUntil)) {
+      holding=false;media.Play();if(!panel.HasClient)Log("using-neutral-background");
+     }
+     panel.Present(movie);
+    }
+    if(now>=cfg.MaxWaitSeconds+20||(!opened&&!waitingForClient&&now>=12))HandOff();
+    return;
+   }
    Probe();
    if(wall.Elapsed.TotalSeconds>cfg.MaxWaitSeconds+20) { Log("wait-timeout");HandOff();return; }
    if(!opened) {
@@ -318,7 +635,17 @@ namespace DragonCodexBoot {
    if(endedAt>=0&&wall.Elapsed.TotalSeconds-endedAt>.25)HandOff();
   }
   private void HandOff() {
-   if(closing)return;closing=true;
+   if(closing)return;
+   if(gate!=null) {
+    if(!gate.Poll(false)&&wall.Elapsed.TotalSeconds<cfg.MaxWaitSeconds+20&&!waitingForClient) {
+     waitingForClient=true;media.Stop();status.Text="正在等待 Codex 窗口，按 Esc 退出";status.Visibility=Visibility.Visible;
+     Log("waiting-for-client");return;
+    }
+    closing=true;timer.Stop();
+    Log(endedAt<0?"playback-skipped":"playback-complete");
+    gate.Dispose();Close();return;
+   }
+   closing=true;
    timer.Stop();DropThumbnail();
    IntPtr app=Native.FindApp(cfg);
    if(app!=IntPtr.Zero) {
@@ -421,6 +748,9 @@ namespace DragonCodexBoot {
    try {
     // Headless checks exit before any desktop API or media window is constructed.
     if(args.Contains("--self-test"))return SelfTest(root);
+    if(args.Length>0&&args[0]=="--window-guard") {
+     try {return PlaybackGate.Guard(args,ReadConfig(root));}catch{return 1;}
+    }
     if(args.Contains("--restore-entrypoints"))return Integrate(root,"Restore",true);
     if(args.Contains("--integrate-entrypoints"))return Integrate(root,"Install",true);
     bool owns;using(Mutex mutex=new Mutex(true,"Local\\DragonCodexBoot",out owns)) {
