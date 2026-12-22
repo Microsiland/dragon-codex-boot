@@ -319,6 +319,13 @@ namespace DragonCodexBoot {
    if(cfg.MatchClientToPlayer)AlignFrame();
    Native.SetForegroundWindow(window);
    log("client-revealed");
+   try {
+    string folder=AppDomain.CurrentDomain.BaseDirectory;
+    string mark=Path.Combine(folder,"DragonMark.exe");
+    if(File.Exists(mark)&&File.Exists(Path.Combine(folder,"DragonMark.png"))) {
+     using(Process overlay=Process.Start(new ProcessStartInfo(mark,window.ToString()) { UseShellExecute=false })) {}
+    }
+   } catch(Exception) { log("mark-unavailable"); }
   }
  }
  // The artwork contains only the foreground and the environment. No client pixels go to disk.

@@ -20,3 +20,18 @@ launcher.json
 .env.*
 *.pem
 *.key
+
+# Local renders, test results and working media
+/outputs/
+/work/
+/record/
+/backup/
+__pycache__/
+.venv/
+node_modules/
+/promo/white/inputs/
+/promo/white/assets/
+/promo/white/plates/
+/promo/white/evidence/
+/promo/white/renders/
+/promo/white/plan.json

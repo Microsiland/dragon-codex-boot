@@ -15,9 +15,11 @@ internal static class GeometryTests {
  public static int Main(string[] args) {
   try {
    Config c=new JavaScriptSerializer().Deserialize<Config>(File.ReadAllText(args[0]));Entry.ValidateConfig(c);
-   Check(c.AutoReplaceEntrypoints&&c.ScanAllLocalDrives,"Public defaults enable first-run integration");
+   Check(!c.AutoReplaceEntrypoints&&!c.ScanAllLocalDrives,"Published configuration keeps shortcut changes opt-in");
+   Check(c.RevealAfterPlayback&&c.LiveChatBackground&&c.MatchClientToPlayer,"Live handoff enabled");
+   Check(c.PlayerWidth==1280&&c.PlayerHeight==720,"Default window size");
    Check(new Config().AutoReplaceEntrypoints&&new Config().ScanAllLocalDrives,"Missing legacy settings have enabled defaults");
-   string legacy=File.ReadAllText(args[0]).Replace("\"AutoReplaceEntrypoints\": true,","").Replace("\"ScanAllLocalDrives\": true,","");
+   string legacy=File.ReadAllText(args[0]).Replace("\"AutoReplaceEntrypoints\": false,","").Replace("\"ScanAllLocalDrives\": false,","");
    Check(new JavaScriptSerializer().Deserialize<Config>(legacy).AutoReplaceEntrypoints,"Legacy JSON retains default");
    Check(!new JavaScriptSerializer().Deserialize<Config>("{\"AutoReplaceEntrypoints\":false}").AutoReplaceEntrypoints,"Explicit opt-out is retained");
    Check(Geometry.At(c.ScreenFrames,-1)==c.ScreenFrames[0],"First frame clamp");

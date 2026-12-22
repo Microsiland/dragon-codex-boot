@@ -6,7 +6,10 @@ $linksRoot=Join-Path $fixture 'shortcuts'
 $nested=Join-Path $linksRoot 'nested'
 New-Item -ItemType Directory -Path $appRoot,$linksRoot,$nested -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $repoRoot 'build/DragonCodexBoot/DragonCodexBoot.exe') -Destination $appRoot
-Copy-Item -LiteralPath (Join-Path $repoRoot 'config/launcher.example.json') -Destination (Join-Path $appRoot 'launcher.json')
+# Exercise explicit opt-in only inside the synthetic shortcut directory.
+$fixtureConfig=Get-Content -LiteralPath (Join-Path $repoRoot 'config/launcher.example.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$fixtureConfig.AutoReplaceEntrypoints=$true
+$fixtureConfig | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $appRoot 'launcher.json') -Encoding UTF8
 $official=Join-Path $fixture 'OfficialClient.exe'
 $other=Join-Path $fixture 'Other.exe'
 [IO.File]::WriteAllBytes($official,[byte[]]@(1));[IO.File]::WriteAllBytes($other,[byte[]]@(2))

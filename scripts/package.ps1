@@ -11,6 +11,8 @@ New-Item -ItemType Directory -Path $dist -Force | Out-Null
 $stage=Join-Path $repoRoot ('.local/package-'+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage,(Join-Path $stage 'scripts') -Force | Out-Null
 Copy-Item -LiteralPath $exe -Destination $stage
+Copy-Item -LiteralPath (Join-Path $appRoot 'DragonMark.exe') -Destination $stage
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'prepare-live.py') -Destination (Join-Path $stage 'scripts')
 # Public builds always use the checked-in template; private paths never enter a default package.
 Copy-Item -LiteralPath (Join-Path $repoRoot 'config/launcher.example.json') -Destination (Join-Path $stage 'launcher.json')
 foreach ($name in @('LICENSE','README.md','CONTRIBUTING.md','THIRD_PARTY_NOTICES.md','VERSION','Restore-Original-Entrypoints.cmd','Rescan-Entrypoints.cmd')) { Copy-Item -LiteralPath (Join-Path $repoRoot $name) -Destination $stage }

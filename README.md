@@ -1,6 +1,16 @@
-# Dragon Codex Boot · Windows 实时背景版
+# Dragon Codex Boot · Glasswing
+
+[![白色聊天界面与龙娘水印演示](assets/glasswing-white.jpg)](https://github.com/Microsiland/dragon-codex-boot/releases/download/glasswing-white-v1/Dragon-Codex-Boot-Glasswing-White.mp4)
+
+[观看 30 秒宣传片](https://github.com/Microsiland/dragon-codex-boot/releases/download/glasswing-white-v1/Dragon-Codex-Boot-Glasswing-White.mp4) · [下载可编辑工程](https://github.com/Microsiland/dragon-codex-boot/releases/download/glasswing-white-v1/Dragon-Codex-Boot-Glasswing-White-Project.zip) · [制作源码与说明](promo/white/) · [发行页](https://github.com/Microsiland/dragon-codex-boot/releases/tag/glasswing-white-v1)
+
+宣传片采用白色聊天界面、原创配乐和虚构的专注计时器对话。实际启动时，聊天区沿用 Codex 当前主题。
+
+## Windows 启动与水印
 
 这个 Fork 默认在屏幕中央播放 1280 × 720 的动画。动画中的面板会显示本机 Codex 窗口内容，播放结束后，Codex 在相同位置和尺寸接续显示。默认关闭全盘扫描和自动替换快捷方式。
+
+动画结束后，独立浮层在聊天区中央显示 18% 不透明度的龙娘水印。水印跟随窗口移动，可穿透鼠标操作。切换到其他应用或最小化时会隐藏。若不想显示水印，请在退出客户端后将程序目录中的 `DragonMark.png` 改名，再启动即可。重新运行素材生成脚本可以恢复水印。
 
 ## 安装 Windows 优化版
 
@@ -15,9 +25,15 @@ py -3.11 -m venv .venv
 
 确认命令执行成功后，双击 `build/DragonCodexBoot/DragonCodexBoot.exe`。可为该文件创建桌面快捷方式，请保留整个输出目录。重新安装时建议解压到新目录，构建脚本会保留已有的 launcher.json。
 
-Python 仅在安装时使用。脚本从仓库自带的动画生成 116 张透明前景图和坐标文件。实时背景可能显示当前对话，演示前请检查窗口内容。要关闭实时背景，在输出目录的 launcher.json 中将 `LiveChatBackground` 改为 `false`。更换视频时也请关闭此选项，前景和坐标仅匹配原版动画。
+Python 仅在安装时使用。脚本从仓库自带的动画生成 116 张透明前景图、坐标文件及水印图片。实时背景可能显示当前对话，演示前请检查窗口内容。要关闭实时背景，在输出目录的 launcher.json 中将 `LiveChatBackground` 改为 `false`。更换视频时也请关闭此选项，前景和坐标仅匹配原版动画。
 
-以下为上游说明。上游发布包不包含此 Fork 的 Windows 优化。
+若使用自行打包的 Windows 成品目录，在其中执行 `python scripts/prepare-live.py` 即可生成配套素材。此步骤需要 NumPy、OpenCV 和原版视频。
+
+宣传片工程的混音和验收工具有单独的[许可说明](promo/white/README.md)。动画与第三方标志的授权范围见[随附媒体说明](media/MEDIA_NOTICE.md)。
+
+<details>
+<summary>上游项目说明（上游的窗口尺寸、下载方式与快捷方式默认配置与本 Fork 有差异）</summary>
+
 
 ---
 
@@ -85,7 +101,7 @@ macOS 的淡出会揭示 Codex 当前窗口；它不复刻 Windows 版依靠 DWM
 1. 在该目录打开 PowerShell，将自己的视频导入：
 
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Import-Animation.ps1 -VideoPath "D:\Animations\startup.mp4"
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Import-Animation.ps1 -VideoPath ".\Animations\startup.mp4"
    ```
 
 2. 用文本编辑器打开同目录的 `launcher.json`，按视频修改等待节点、过渡时间和屏幕位置。详见 [配置说明](docs/CONFIGURATION.md)。
@@ -126,7 +142,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test.ps1
 导入自己的视频：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Import-Animation.ps1 -VideoPath "D:\Animations\startup.mp4"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Import-Animation.ps1 -VideoPath ".\Animations\startup.mp4"
 ```
 
 制作包含随附演示视频的可分发程序包：
@@ -143,7 +159,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1
 - 图标：构建时可传入自己有权使用的 `.ico`：
 
   ```powershell
-  powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -IconPath "D:\MyAssets\my-icon.ico"
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -IconPath ".\MyAssets\my-icon.ico"
   ```
 
 公开默认名是 **Dragon Codex Boot**。官方图标不包含在仓库或默认发布包中；本机私人版本可继续使用自己的名称和图标设置。
@@ -178,3 +194,5 @@ docs/                        配置、发布与手动验收
 Windows 日志在启动器目录的 `logs/launcher.log`，记录步骤和错误；不保存聊天正文或画面，没有网络遥测。[Windows 手动验收](docs/TESTING.md)说明真实窗口检查的范围。macOS 的日志写入系统 Console。
 
 参与改进请阅读 [贡献说明](CONTRIBUTING.md)。软件许可见 [LICENSE](LICENSE)，媒体和第三方名称说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+</details>

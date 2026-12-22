@@ -4,7 +4,8 @@ import hashlib
 from concurrent.futures import ThreadPoolExecutor
 cv.setNumThreads(1)
 root=Path(__file__).resolve().parents[1]
-dest=str(root/"build/DragonCodexBoot/media/portal")
+app=root if (root/'DragonCodexBoot.exe').is_file() else root/'build/DragonCodexBoot'
+dest=str(app/'media/portal')
 os.makedirs(dest,exist_ok=True)
 def lerp(d,k):
  a=list(d)
@@ -157,6 +158,13 @@ def make(i, f):
  original=f.copy()
  if i<=302:
   sub=subject(min(296,i),f)
+  if i==231:
+   # This is the decoded artwork, never a screenshot of the client.
+   x,y,w,h=cv.boundingRect(sub)
+   color=np.uint8(np.clip((f[y:y+h,x:x+w].astype(float)-220)*1.65+[253,219,222],18,255))
+   overlay=np.dstack((color,sub[y:y+h,x:x+w]))
+   if not cv.imwrite(str(app/'DragonMark.png'),overlay):
+    raise IOError('Cannot write DragonMark.png')
   if i>=297:
    sub=np.uint8(sub*np.clip((302-i)/6,0,1))
  else:sub=np.zeros((720,1280),np.uint8)
@@ -206,7 +214,7 @@ def make(i, f):
   raise IOError('Cannot write frame %d' % i)
 
 if __name__=='__main__':
- video=root/'build/DragonCodexBoot/media/startup.mp4'
+ video=app/'media/startup.mp4'
  if hashlib.sha256(video.read_bytes()).hexdigest() != 'a322c9947e6486c887cdc0ba913bbe57476b230abf45d85d95d86bce3898cfcd':
   raise ValueError('Live background requires the bundled startup.mp4')
  cap=cv.VideoCapture(str(video))

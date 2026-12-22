@@ -22,6 +22,11 @@ if ($IconPath) {
     $resolvedIcon = (Resolve-Path -LiteralPath $IconPath).Path
     $argsList += '/win32icon:' + $resolvedIcon
 }
+$markArgs = @('/nologo','/target:winexe','/platform:x64','/optimize+',('/win32manifest:' + (Join-Path $repoRoot 'src/app.manifest')),('/out:' + (Join-Path $outputRoot 'DragonMark.exe')))
+foreach ($reference in $references) { $markArgs += '/reference:' + $reference }
+$markArgs += Join-Path $repoRoot 'src/Mark.cs'
+& $compiler @markArgs
+if ($LASTEXITCODE -ne 0) { throw 'Watermark compilation failed.' }
 $argsList += Join-Path $repoRoot 'src/DragonCodexBoot.cs'
 & $compiler @argsList
 if ($LASTEXITCODE -ne 0) { throw 'Compilation failed.' }

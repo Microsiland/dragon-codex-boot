@@ -35,7 +35,8 @@ try {
     $reader=New-Object IO.StreamReader($cfgEntry.Open())
     try { $packedConfig=$reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
     if ($packedConfig.Video -ne 'media/startup.mp4') { throw 'Private config packaged.' }
-    if ($packedConfig.AutoReplaceEntrypoints -ne $true -or $packedConfig.ScanAllLocalDrives -ne $true) { throw 'First-run integration defaults missing.' }
+    if ($packedConfig.AutoReplaceEntrypoints -ne $false -or $packedConfig.ScanAllLocalDrives -ne $false) { throw 'Expected opt-in shortcut integration.' }
+    if (!$archive.GetEntry('DragonMark.exe') -or !$archive.GetEntry('scripts/prepare-live.py')) { throw 'Watermark helper or artwork generator missing.' }
     foreach ($name in @('scripts/integrate-entrypoints.ps1','Restore-Original-Entrypoints.cmd','Rescan-Entrypoints.cmd','docs/ENTRYPOINTS.md')) {
         if (!$archive.GetEntry($name)) { throw ('Entrypoint feature file missing: '+$name) }
     }
